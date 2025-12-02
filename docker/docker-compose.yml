@@ -1,0 +1,70 @@
+version: '3.8'
+
+services:
+  # Development environment with Go + Python
+  dev:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.dev
+    volumes:
+      # Mount source code for live editing
+      - ../:/app
+      # Persist Go module cache
+      - go-modules:/go/pkg/mod
+    working_dir: /app
+    stdin_open: true
+    tty: true
+    command: /bin/bash
+    environment:
+      - DATA_ROOT=/app/data
+
+  # Training job - builds features and trains XGBoost model
+  train:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.train
+    volumes:
+      # Mount data directory to persist model outputs
+      - ../data:/app/data
+    environment:
+      - DATA_ROOT=/app/data
+      - MODEL_OUTPUT_PATH=/app/data/models/receiving_xgb.json
+      - METRICS_OUTPUT_PATH=/app/data/models/metrics.txt
+    # Override default command to run bash for manual execution
+    # In production, remove this to auto-run training
+    command: /bin/bash -c "python python/train_xgb.py"
+
+  # Python model server (FastAPI/Flask serving XGBoost)
+  # This is a helper service that the Go server can call
+  model-server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.train  # Reuse train image for now
+    volumes:
+      - ../data:/app/data
+      - ../python:/app/python
+    ports:
+      - "5000:5000"
+    environment:
+      - MODEL_PATH=/app/data/models/receiving_xgb.json
+    # We'll implement serve_model.py in the Python directory
+    command: python python/serve_model.py
+
+  # Go HTTP service for predictions
+  # serve:
+  #   build:
+  #     context: ..
+  #     dockerfile: docker/Dockerfile.serve
+  #   ports:
+  #     - "8080:8080"
+  #   environment:
+  #     - PORT=8080
+  #     - MODEL_PATH=/app/models/receiving_xgb.json
+  #     - PYTHON_SERVICE_URL=http://model-server:5000
+  #   depends_on:
+  #     - model-server
+  #   # Uncomment when serve_model is implemented
+
+volumes:
+  go-modules:
+    driver: local

@@ -1,0 +1,48 @@
+# Dockerfile.dev - Development image with Go + Python + tooling
+# Use this for local development, running CLIs, and training models interactively
+
+FROM debian:bookworm-slim
+
+# Install system dependencies and tooling
+RUN apt-get update && apt-get install -y \
+    curl \
+    git \
+    build-essential \
+    ca-certificates \
+    python3 \
+    python3-pip \
+    python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Go 1.22
+RUN curl -LO https://go.dev/dl/go1.22.0.linux-amd64.tar.gz && \
+    tar -C /usr/local -xzf go1.22.0.linux-amd64.tar.gz && \
+    rm go1.22.0.linux-amd64.tar.gz
+
+# Set up Go environment
+ENV PATH="/usr/local/go/bin:${PATH}"
+ENV GOPATH="/go"
+ENV PATH="${GOPATH}/bin:${PATH}"
+
+# Set up Python environment and install ML dependencies
+RUN python3 -m pip install --upgrade pip --break-system-packages && \
+    python3 -m pip install --break-system-packages \
+    pandas==2.1.4 \
+    numpy==1.26.3 \
+    xgboost==2.0.3 \
+    scikit-learn==1.4.0 \
+    matplotlib==3.8.2 \
+    shap==0.44.0
+
+# Create app directory
+WORKDIR /app
+
+# Copy Go module files first for better caching
+COPY go.mod go.sum* ./
+RUN go mod download
+
+# Copy the rest of the source code
+COPY . .
+
+# Default command opens a shell for interactive development
+CMD ["/bin/bash"]

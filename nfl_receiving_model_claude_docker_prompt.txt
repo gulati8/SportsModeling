@@ -1,0 +1,313 @@
+NFL RECEIVING YARDS MODEL – CLAUDE CODE PROJECT SPEC (DOCKERIZED)
+=================================================================
+
+You are Claude Code, acting as an expert Go and Python engineer and architect.
+Your job is to build a dockerized, production-ready NFL receiving yards modeling pipeline.
+
+High-Level Goal
+---------------
+Build an end-to-end system that:
+1. Ingests NFL data (player-game stats, team stats, defense stats, betting lines).
+2. Builds a feature-rich dataset where each row = one player in one game, BEFORE kickoff.
+3. Trains a receiving-yards prediction model (XGBoost) in Python.
+4. Exports the trained model to a format that can be used from Go.
+5. Provides a Go CLI and HTTP service that loads the model, generates predictions, and can be deployed via Docker.
+6. Is easy to run on AWS (ECS/EKS/Batch/Lambda with container image) or Databricks (as a job/task that uses the same image or compatible environment).
+
+Language/Tech Constraints
+-------------------------
+- Primary language: Go
+- Secondary language: Python (only where it’s clearly better, e.g., XGBoost training, SHAP, etc.)
+- Data formats: CSV to start (can add Parquet/SQL later)
+- NFL regular-season games only (historical data first, real-time later)
+- Everything should be runnable via Docker:
+  - One or more Dockerfiles (or a multi-stage Dockerfile) for:
+    - Development (Go + Python + tooling)
+    - Training & batch jobs
+    - Serving (Go HTTP service)
+  - Optional: docker-compose.yml for local orchestration
+
+Modeling Target
+---------------
+- Market: NFL player receiving yards (Over/Under props).
+- Label: `receiving_yards` (numeric) per player-game.
+- Modeling task: regression (predict expected receiving yards, not just Over/Under).
+
+Project Structure
+-----------------
+Please scaffold the project roughly like this:
+
+nfl-receiving-model/
+├─ cmd/
+│   ├─ ingest/             # Go CLI: pull & normalize raw data
+│   ├─ build_features/     # Go CLI: construct ML feature tables
+│   ├─ serve_model/        # Go HTTP service for predictions
+│
+├─ data/
+│   ├─ raw/                # Raw input data: csv/json
+│   ├─ processed/          # Engineered feature tables
+│   ├─ models/             # Trained model files
+│
+├─ internal/
+│   ├─ models/             # Go structs: Player, Game, Features
+│   ├─ ingest/             # CSV/API ingestion logic
+│   ├─ features/           # Rolling stats, joins, transformations
+│   ├─ http/               # HTTP handlers, routing
+│   ├─ config/             # Environment/config handling
+│   ├─ logging/            # Logging helpers
+│   ├─ utils/              # Shared helpers
+│
+├─ python/
+│   ├─ train_xgb.py        # Train XGBoost & save model
+│   ├─ calibrate.py        # Optional calibration/diagnostics
+│
+├─ docker/
+│   ├─ Dockerfile.dev      # Dev image (Go + Python + deps)
+│   ├─ Dockerfile.train    # Training image (Python + XGBoost + data deps)
+│   ├─ Dockerfile.serve    # Serving image (Go binary + model)
+│   ├─ docker-compose.yml  # Local orchestration (optional)
+│
+├─ .devcontainer/          # OPTIONAL: VS Code / dev container setup
+│   ├─ devcontainer.json
+│
+├─ go.mod
+├─ go.sum
+└─ README.md
+
+Checklist for Claude Code
+=========================
+
+PHASE 1 – Data Model and File Formats (Go)
+-----------------------------------------
+Define core Go structs and expected CSV schemas.
+
+[ ] Define Go structs for core concepts in `internal/models`:
+
+    type PlayerGame struct {
+        PlayerID   string
+        PlayerName string
+        Position   string
+        Team       string
+        Opponent   string
+        Week       int
+        GameID     string
+        Date       time.Time
+        Home       bool
+    }
+
+    type ReceivingStats struct {
+        Targets        int
+        Receptions     int
+        ReceivingYards float64
+        AirYards       float64
+        SnapPercent    float64
+    }
+
+    type MarketContext struct {
+        Spread           float64
+        Total            float64
+        ImpliedTeamTotal float64
+    }
+
+    type OpponentDefense struct {
+        EPApassAllowed         float64
+        PassYdsAllowedPerGame  float64
+        ExplosivePassRate      float64
+    }
+
+    // This will be our ML row representation:
+    type ModelFeatures struct {
+        PlayerGame
+        ReceivingStats
+        MarketContext
+        OpponentDefense
+
+        TargetShareLast3   float64
+        AirYardsShareLast3 float64
+        SnapPctLast3       float64
+        RollingYardsAvg    float64
+    }
+
+[ ] Assume or create CSV schemas for raw input files under `data/raw/`:
+
+    1) player_stats.csv
+       - game_id, week, date, team, opponent, player_id, player_name, position
+       - targets, receptions, receiving_yards, air_yards, snap_percent
+
+    2) team_game_stats.csv
+       - game_id, week, team, opponent
+       - pass_attempts, rush_attempts, total_plays, epa_per_pass, epa_per_play
+
+    3) defense_stats.csv
+       - week, team (defensive team)
+       - pass_yds_allowed_per_game, epa_pass_allowed, explosive_pass_rate_allowed
+
+    4) market_lines.csv
+       - game_id, week, home_team, away_team
+       - spread_for_home_team, total_points
+
+    Use these as initial schemas for code. They can be adapted later when wired to real sources (e.g., nflfastR exports, APIs, etc.).
+
+PHASE 2 – Go Ingestion and Feature Building
+-------------------------------------------
+Goal: From raw CSVs, produce `data/processed/training_data.csv`, where each row is one player-game with fully engineered features and final label.
+
+[ ] In `internal/ingest`, implement Go code to:
+    - Load `player_stats.csv` into a slice of structs combining PlayerGame + ReceivingStats.
+    - Load `team_game_stats.csv` into a map keyed by (game_id, team).
+    - Load `defense_stats.csv` into a map keyed by (week, defensive team).
+    - Load `market_lines.csv` into a map keyed by game_id.
+
+[ ] In `internal/features`, implement join logic to build `ModelFeatures`:
+    - Join player stats with:
+      - Team game stats (for pass attempts, team-level context).
+      - Opponent defense stats (for defense vs pass metrics).
+      - Market context (spread, total).
+
+[ ] Compute implied team total from spread + total using a standard approximation and attach it to `MarketContext`.
+
+[ ] Implement rolling/lagged feature calculations per player across weeks:
+    - Rolling average receiving yards over the last 3 games.
+    - Rolling targets over last 3 games.
+    - Target share over last 3 games (player targets / team pass attempts).
+    - Air yards share over last 3 games.
+    - Snap percent over last 3 games.
+
+    IMPORTANT: Ensure no data leakage: rolling stats for week N must only use data from weeks < N.
+
+[ ] Implement `cmd/build_features` (Go CLI) that:
+    - Reads raw CSVs from `data/raw/`.
+    - Builds full `ModelFeatures` rows for a chosen range of weeks/seasons.
+    - Writes `data/processed/training_data.csv` with at least:
+
+        player_id, player_name, position, team, opponent, week, game_id, date,
+        receiving_yards,             // LABEL
+        targets, receptions, snap_percent, air_yards,
+        spread, total, implied_team_total,
+        epa_pass_allowed, pass_yds_allowed_per_game, explosive_pass_rate,
+        target_share_last3, air_yards_share_last3, snap_pct_last3, rolling_yards_avg
+
+PHASE 3 – Python Model Training (XGBoost)
+-----------------------------------------
+Goal: Use Python to train an XGBoost regression model on `training_data.csv` and save the model to disk for later use from Go.
+
+[ ] In `python/train_xgb.py`, do the following:
+    - Load `data/processed/training_data.csv` with pandas.
+    - Choose feature columns (all numeric feature columns except IDs and label) and the label `receiving_yards`.
+    - Perform a time-based split (e.g., train on earlier weeks, validate on later weeks). Do NOT use random splitting.
+    - Train an XGBoost Regressor with reasonable defaults (e.g. depth, learning rate, subsample, etc.).
+    - Evaluate with MAE and RMSE and print metrics.
+    - Save the trained model to `data/models/receiving_xgb.json` using XGBoost’s `save_model`.
+
+[ ] (Optional) Add basic residual analysis and log metrics to a simple text report in `data/models/metrics.txt`.
+
+PHASE 4 – Dockerization
+------------------------
+Goal: Make the whole system run inside containers, with separate concerns for dev, training, and serving.
+
+[ ] Create `docker/Dockerfile.dev`:
+    - Based on a slim Linux image (e.g. debian-slim or ubuntu).
+    - Install Go, Python 3, pip, git, and any required build tools.
+    - Install Python dependencies (pandas, xgboost, etc.).
+    - Set up a working directory `/app` and copy go.mod/go.sum, then `go env`/`go mod download`.
+    - Intended for interactive dev and running Go CLIs + Python training locally.
+
+[ ] Create `docker/Dockerfile.train`:
+    - Based on a Python-focused image (e.g. python:3.11-slim).
+    - Install system libraries needed for xgboost.
+    - Copy in `python/` and `data/` (or mount them in docker-compose).
+    - Default command runs `python/train_xgb.py`.
+
+[ ] Create `docker/Dockerfile.serve`:
+    - Multi-stage build:
+      - Stage 1: Go builder image (e.g. golang:1.22).
+          - Copy the project, build the `serve_model` binary.
+      - Stage 2: minimal runtime (e.g. distroless or alpine) with the binary + model file.
+    - Container entrypoint runs the Go HTTP server that serves predictions.
+
+[ ] Create `docker/docker-compose.yml` (optional but helpful):
+    - Service `dev`: uses Dockerfile.dev for interactive dev work.
+    - Service `train`: uses Dockerfile.train to run training jobs.
+    - Service `serve`: uses Dockerfile.serve to run the HTTP API for predictions.
+
+[ ] (Optional) Add `.devcontainer/devcontainer.json` for VS Code Remote Containers, pointing at `docker/Dockerfile.dev`.
+
+PHASE 5 – Serving the Model (Go + HTTP)
+---------------------------------------
+Goal: Load and use the trained model inside a container, accessible via HTTP.
+
+There are two acceptable patterns; pick one and implement it end-to-end. Keep things simple.
+
+Option A – Go HTTP service calling Python model server:
+-------------------------------------------------------
+[ ] Add a small Python FastAPI/Flask server (in `python/serve_model.py`) that:
+    - Loads `receiving_xgb.json` on startup.
+    - Exposes POST `/predict` that accepts a JSON array of feature dicts and returns predicted `receiving_yards` per row.
+
+[ ] In Go (`cmd/serve_model` + `internal/http`), implement:
+    - A REST API that:
+      - Accepts player-game features for upcoming games.
+      - Ensures they match the feature schema used in training.
+      - Forwards to the Python server (URL configurable via env var).
+      - Returns predictions in JSON.
+    - Dockerfile.serve can either:
+      - Run just the Go server and call a separate Python container (via docker-compose / Kubernetes).
+      - Or be composed with the Python server in a multi-container setup.
+
+Option B – More advanced (ONNX, etc.) can be skipped for now.
+
+PHASE 6 – AWS / Databricks Deployment Considerations
+----------------------------------------------------
+IMPORTANT: Just make the system **container-friendly**. Do not write full Terraform, but design config and process so it’s easy to plug in.
+
+For AWS:
+- The training image (Dockerfile.train) should be runnable as:
+  - An ECS task / Batch job / EKS job that mounts or downloads data, runs `python/train_xgb.py`, and writes the model to a persistent location (EFS/S3).
+- The serving image (Dockerfile.serve) should:
+  - Expose a configurable HTTP port (e.g., 8080).
+  - Use environment variables for:
+    - Model path or model URL (e.g., S3).
+    - Logging level.
+  - Be stateless apart from loading the model into memory.
+
+For Databricks:
+- Training can be done either directly on Databricks using:
+  - A notebook that calls into the shared repo code, OR
+  - A job that runs the docker training image with access to data in DBFS/S3.
+- The Python training script should accept configuration via environment variables or CLI flags (e.g., input path, output model path) to make this easy.
+
+You do NOT need to implement cloud-specific integrations right now. Just:
+- Write the Dockerfiles cleanly and document entrypoints.
+- Ensure configuration (paths, ports) comes from env vars where possible.
+- Keep the project structured so deployment is just “build image, push, run”.
+
+PHASE 7 – CLI / Batch Prediction
+---------------------------------
+[ ] Implement `cmd/predict_game` (Go CLI) that:
+    - Reads a CSV of upcoming games with player features (same columns as training, minus label).
+    - Calls the model serving endpoint or Python service for predictions.
+    - Writes `predictions.csv` with:
+      - player_id, player_name, game_id, week, predicted_receiving_yards
+      - (Later, we can add Over/Under probabilities and edge vs. lines.)
+
+PHASE 8 – (Later) Betting Integration
+-------------------------------------
+This is for later. Design the system so that we can eventually:
+- Feed in sportsbook lines (Over/Under yards and odds).
+- Assume a distribution around predicted receiving yards (e.g., normal/lognormal).
+- Compute P(Over), P(Under), edge and EV, and generate a “bet slip” CSV.
+
+What I Want From You, Claude Code
+---------------------------------
+- Use this spec as the **source of truth**.
+- Start by:
+  1. Scaffolding the project structure and Go modules.
+  2. Implementing `internal/models`, `internal/ingest`, and `cmd/build_features`.
+  3. Adding the Dockerfiles (`Dockerfile.dev`, `Dockerfile.train`, `Dockerfile.serve`) and a simple `docker-compose.yml`.
+  4. Then implement `python/train_xgb.py`.
+- Ensure all time-based splits and rolling features avoid data leakage.
+- Write idiomatic, well-commented Go and Python code.
+- Keep everything reproducible via Docker, so I can:
+  - `docker build` and `docker run` locally.
+  - Move the same image to AWS or Databricks later.
+- Provide explanations and usage examples (commands to run, expected inputs/outputs) in the README or comments.

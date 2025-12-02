@@ -1,0 +1,70 @@
+{
+  "season": 2023,
+  "week": 1,
+  "positions": {
+    "WR": [
+      {
+        "player_id": "4046",
+        "season": "2023",
+        "week": 1,
+        "season_type": "regular",
+        "sport": "nfl",
+        "team": "KC",
+        "opponent": "DET",
+        "game_id": "2023_01_KC_DET",
+        "date": "2023-09-07",
+        "player": {
+          "first_name": "Travis",
+          "last_name": "Kelce",
+          "position": "TE",
+          "team": "KC",
+          "fantasy_positions": ["TE"],
+          "years_exp": 11
+        },
+        "stats": {
+          "rec_tgt": 8.0,
+          "rec": 6.0,
+          "rec_yd": 75.0,
+          "rec_air_yd": 65.0,
+          "off_snp": 59.0,
+          "tm_off_snp": 70.0,
+          "gp": 1.0,
+          "rec_td": 1.0
+        },
+        "category": "stat"
+      },
+      {
+        "player_id": "7564",
+        "season": "2023",
+        "week": 1,
+        "season_type": "regular",
+        "sport": "nfl",
+        "team": "MIA",
+        "opponent": "LAC",
+        "game_id": "2023_01_MIA_LAC",
+        "date": "2023-09-10",
+        "player": {
+          "first_name": "Tyreek",
+          "last_name": "Hill",
+          "position": "WR",
+          "team": "MIA",
+          "fantasy_positions": ["WR"],
+          "years_exp": 8
+        },
+        "stats": {
+          "rec_tgt": 15.0,
+          "rec": 11.0,
+          "rec_yd": 215.0,
+          "rec_air_yd": 180.0,
+          "off_snp": 68.0,
+          "tm_off_snp": 75.0,
+          "gp": 1.0,
+          "rec_td": 2.0
+        },
+        "category": "stat"
+      }
+    ],
+    "TE": [],
+    "RB": []
+  }
+}

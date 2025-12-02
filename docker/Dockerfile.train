@@ -1,0 +1,35 @@
+# Dockerfile.train - Training image for XGBoost model
+# Optimized for running as a batch job (AWS Batch, ECS Task, Databricks job)
+
+FROM python:3.11-slim
+
+# Install system dependencies needed for numpy/pandas/xgboost
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python ML dependencies
+RUN pip install --no-cache-dir \
+    pandas==2.1.4 \
+    numpy==1.26.3 \
+    xgboost==2.0.3 \
+    scikit-learn==1.4.0 \
+    matplotlib==3.8.2 \
+    flask==3.0.0
+
+WORKDIR /app
+
+# Copy Python training scripts
+COPY python/ ./python/
+
+# Copy data directory (or mount it at runtime)
+# In production, you'd typically mount data from EFS/S3 rather than baking it into the image
+COPY data/ ./data/
+
+# Environment variables for configuration
+ENV DATA_ROOT=/app/data
+ENV MODEL_OUTPUT_PATH=/app/data/models/receiving_xgb.json
+ENV METRICS_OUTPUT_PATH=/app/data/models/metrics.txt
+
+# Default command runs the training script
+CMD ["python", "python/train_xgb.py"]
